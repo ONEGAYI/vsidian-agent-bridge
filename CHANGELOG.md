@@ -4,6 +4,18 @@
 
 ## Unreleased - 开发中
 
+## [0.3.2] - 2026-12-11
+
+优化 Codex 主题 Mermaid 流程图的连线与标签表现：圆角折线更顺滑，边标签干净断开连线，比较符号与引号不再显示原始 HTML 实体。无需修改已有笔记。
+
+### 修复
+
+**Codex 流程图连线、边标签与符号显示**（[PR #13](https://github.com/ONEGAYI/vsidian-agent-bridge/pull/13)）
+
+- 流程图 ELK 排布改为 `BRANDES_KOEPF` 并放宽节点顺序约束，连线切换为真实圆角（`rounded`），消除 45° 生硬切角与跨层微小直角台阶。
+- 边标签改用不透明画布底色（暗 `#181818` / 亮 `#ffffff`）遮断背后连线，并恢复图标与图片节点透明背景，避免误伤。
+- 修复纯 SVG 标签模式下 `<=`、`>=`、`&`、`"` 等符号泄漏为 `&lt;`、`&amp;`、`&quot;` 的问题（支持自动折行跨 `tspan` 场景），同时保持 PNG 导出兼容性。
+
 ## [0.3.1] - 2026-11-25
 
 Codex 主题的 Mermaid 时序图切换到阅读模式后，仍会显示请求和回复的箭头。无需修改已有笔记。
@@ -103,6 +115,7 @@ Vsidian Codex Bridge 更名为 Vsidian Agent Bridge。新版可在粘贴时还�
 - Marketplace 图标未设置：本仓暂无图标资产，Marketplace 页面使用默认占位（决策见 ADR-0004）。
 
 <!-- 变更链接
+0.3.2: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.3.1...v0.3.2
 0.3.1: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.3.0...v0.3.1
 0.2.0: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.1.2...v0.2.0
 0.3.0: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.2.0...v0.3.0
