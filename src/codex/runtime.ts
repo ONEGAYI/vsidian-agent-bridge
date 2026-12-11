@@ -19,7 +19,7 @@
 // 「恢复基线 → 叠加预设 → 渲染完成」整段串行——mount、主题重绘与
 // exportSvg 全部路径共用本包装 API，均被覆盖；队列吞掉已结算任务的重
 // 复拒绝，单个任务失败不阻断后续排队。
-import { buildCodexMermaidConfig } from './theme'
+import { buildCodexMermaidConfig, isCodexFlowchartType } from './theme'
 
 /** 包装所需的 mermaid 能力面（真实实现来自 npm mermaid；测试注入 mock） */
 export interface CodexMermaidLike {
@@ -59,17 +59,12 @@ function unescapeCss(value: string): string {
 }
 
 /** Mermaid 的 arrowhead 等 ID 会跨图重复；根 SVG 已使用调用方的渲染 ID。 */
-function scopeSvgIds(svg: string, renderId: string): string {
-  const template = document.createElement('template')
-  template.innerHTML = svg
-  const root = template.content.querySelector('svg')
-  if (!root) return svg
-
+function scopeSvgIds(root: SVGSVGElement, renderId: string): boolean {
   const ids = new Map<string, string>()
   for (const { id } of root.querySelectorAll('[id]')) {
     if (id && id !== renderId && !ids.has(id)) ids.set(id, `${renderId}-ref-${ids.size}`)
   }
-  if (ids.size === 0) return svg
+  if (ids.size === 0) return false
 
   const scopeId = (id: string) => ids.get(id) ?? id
   const mirrorAttrs = new Set<string>()
@@ -122,7 +117,125 @@ function scopeSvgIds(svg: string, renderId: string): string {
       else attr.value = scopeUrls(value)
     }
   }
-  return template.innerHTML
+  return true
+}
+
+const SVG_LABEL_ENTITIES = { lt: '<', gt: '>', amp: '&', quot: '"', apos: "'", '#39': "'" } as const
+
+function readTextBox(text: SVGTextElement): DOMRect | undefined {
+  try {
+    const box = text.getBBox()
+    if ([box.x, box.y, box.width, box.height].every(Number.isFinite)) return box
+  } catch {
+    // 图已渲染成功，测量失败时保留这条边的原底板。
+  }
+}
+
+function fitEdgeLabelMasks(root: SVGSVGElement, labels: ReadonlyMap<SVGTextElement, SVGRectElement>): void {
+  // 只测量被还原的标签：保留 ELK 原定的标签中心、节点位置与连线路径。
+  // SVG 需连接文档才能测量；用不可见的 Shadow DOM 隔离图内样式和 ID。
+  const body = document.body
+  const measurable = [...labels].filter(([text]) => typeof text.getBBox === 'function')
+  if (!body || measurable.length === 0) return
+
+  const parent = root.parentNode!
+  const next = root.nextSibling
+  const probe = document.createElement('div')
+  probe.style.cssText = 'position:fixed;visibility:hidden;width:0;height:0;overflow:hidden'
+  let bounds: { rect: SVGRectElement; box: DOMRect }[]
+  try {
+    probe.attachShadow({ mode: 'closed' }).append(root)
+    body.append(probe)
+    bounds = measurable.flatMap(([text, rect]) => {
+      const box = readTextBox(text)
+      return box ? [{ rect, box }] : []
+    })
+  } catch {
+    // 无法挂载测量节点时直接返回已完成的 SVG。
+    return
+  } finally {
+    if (root.parentNode !== parent) parent.insertBefore(root, next)
+    probe.remove()
+  }
+
+  for (const { rect, box: { x, y, width, height } } of bounds) {
+    const oldCenter = Number(rect.getAttribute('x')) + Number(rect.getAttribute('width')) / 2
+    const shift = oldCenter - (x + width / 2)
+    if (!Number.isFinite(shift)) continue
+    if (shift !== 0) {
+      const group = rect.parentElement!
+      const existing = group.getAttribute('transform')?.trim()
+      const translate = `translate(${shift} 0)`
+      // 右侧叠加：先在标签局部坐标平移，再应用原有变换。
+      group.setAttribute('transform', existing ? `${existing} ${translate}` : translate)
+    }
+    const padding = 2 // 与 Mermaid createFormattedText 的底板留白一致
+    rect.setAttribute('x', String(x - padding))
+    rect.setAttribute('y', String(y - padding))
+    rect.setAttribute('width', String(width + 2 * padding))
+    rect.setAttribute('height', String(height + 2 * padding))
+  }
+}
+
+/**
+ * Mermaid 按字形宽度拆行，实体可被拆进相邻的 tspan。只在原文上查找
+ * 一次，把还原字符放回实体起始词元；行、样式和其余字符不移动。
+ */
+function restoreTextSpans(text: SVGTextElement): boolean {
+  const spans = [...text.querySelectorAll(':scope > tspan.text-outer-tspan > tspan.text-inner-tspan')]
+  if (spans.some((span) => span.childElementCount > 0)) return false
+  const parts = spans.map((span) => span.textContent!)
+  const matches = parts.join('').matchAll(/&(lt|gt|amp|quot|apos|#39);/g)
+  let match = matches.next().value
+  if (!match) return false
+
+  let start = 0
+  for (const [i, original] of parts.entries()) {
+    const end = start + original.length
+    let cursor = start
+    let restored = ''
+    while (match && match.index! < end) {
+      const from = match.index!
+      if (from >= start) {
+        const entity = match[1] as keyof typeof SVG_LABEL_ENTITIES
+        restored += original.slice(cursor - start, from - start) + SVG_LABEL_ENTITIES[entity]
+      }
+      cursor = from + match[0].length
+      if (cursor > end) break // 下一段只跳过同一实体的剩余字符
+      match = matches.next().value
+    }
+    restored += original.slice(cursor - start)
+    // 用 DOM 文本赋值，序列化仍按 XML 转义，不生成元素或属性。
+    if (restored !== original) spans[i].textContent = restored
+    start = end
+  }
+  return true
+}
+
+/** Mermaid 11.12.2 将清洗后的标签词元写入 SVG tspan，显示出了实体本身。 */
+function restoreFlowchartLabels(root: SVGSVGElement): boolean {
+  let changed = false
+  const edgeLabels = new Map<SVGTextElement, SVGRectElement>()
+  for (const text of root.querySelectorAll('text')) {
+    if (text.namespaceURI !== root.namespaceURI || !restoreTextSpans(text)) continue
+    changed = true
+    if (!text.closest('.edgeLabel')) continue
+    const rect = text.parentElement?.querySelector<SVGRectElement>(':scope > rect.background[width]')
+    if (rect) edgeLabels.set(text, rect)
+  }
+  if (edgeLabels.size > 0) fitEdgeLabelMasks(root, edgeLabels)
+  return changed
+}
+
+function prepareSvg(svg: string, renderId: string, flowchart: boolean): string {
+  const template = document.createElement('template')
+  template.innerHTML = svg
+  const root = template.content.querySelector('svg')
+  if (!root) return svg
+
+  const scoped = scopeSvgIds(root, renderId)
+  const restored = flowchart && restoreFlowchartLabels(root)
+  return scoped || restored ? template.innerHTML : svg
 }
 
 /** 包装真实 mermaid：站点配置基线 + 逐图叠加 Codex 预设 */
@@ -163,12 +276,13 @@ export function createCodexMermaidApi(mermaid: CodexMermaidLike): CodexMermaidAp
         // 信息 + 源码进本容器，见 renderer），错误图 SVG 是残留物（PR #5
         // 审查 P2）；开启后 mermaid 在 throw 前自行移除临时根
         mermaid.initialize({ ...baseConfig, suppressErrorRendering: true })
-        const config = buildCodexMermaidConfig(mermaid.detectType(code), dark)
+        const type = mermaid.detectType(code)
+        const config = buildCodexMermaidConfig(type, dark)
         if (config) {
           mermaid.initialize({ ...baseConfig, ...config, suppressErrorRendering: true })
         }
         const { svg } = await mermaid.render(id, code)
-        return { svg: scopeSvgIds(svg, id) }
+        return { svg: prepareSvg(svg, id, isCodexFlowchartType(type)) }
       })
     },
   }

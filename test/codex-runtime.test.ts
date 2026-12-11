@@ -8,7 +8,7 @@
 // - 每图先恢复站点 baseConfig，再按 detectType 结果叠加 Codex 预设；
 //   白名单外类型只恢复、不叠加；
 // - 明暗由调用方传入（页面 themeEnvironment 的事实），不依赖推断。
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createCodexMermaidApi, type CodexMermaidLike } from '../src/codex/runtime'
 
 function mockMermaid(detectTypeResult: string): CodexMermaidLike {
@@ -104,6 +104,98 @@ describe('createCodexMermaidApi：图内显式配置优先（源码透传）', (
     }
     const api = createCodexMermaidApi(mermaid)
     await expect(api.render('id-6', 'pie', false)).resolves.toEqual({ svg: '<svg data-x="1"></svg>' })
+  })
+})
+
+describe('createCodexMermaidApi：流程图 SVG 标签后处理', () => {
+  async function renderMarkup(markup: string, type = 'flowchart-v2'): Promise<Document> {
+    const mermaid = mockMermaid(type)
+    vi.mocked(mermaid.render).mockResolvedValue({ svg: `<svg xmlns="http://www.w3.org/2000/svg">${markup}</svg>` })
+    const { svg } = await createCodexMermaidApi(mermaid).render('label-probe', 'mock', false)
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    expect(doc.querySelector('parsererror')).toBeNull()
+    return doc
+  }
+
+  it('跨同一行和相邻行只解一层，字符留在起始 tspan 的样式中', async () => {
+    const markup = [
+      '<text><tspan class="text-outer-tspan" x="0">',
+      '<tspan class="text-inner-tspan" font-weight="bold">前&amp;l</tspan>',
+      '<tspan class="text-inner-tspan" font-style="italic">t;后 &amp;am</tspan>',
+      '</tspan><tspan class="text-outer-tspan" x="0" dy="1.1em">',
+      '<tspan class="text-inner-tspan">p;quot;尾 &amp;#39;</tspan>',
+      '</tspan></text>',
+    ].join('')
+    const doc = await renderMarkup(markup)
+    const lines = [...doc.querySelectorAll('.text-outer-tspan')]
+    expect(lines.map((line) => line.textContent)).toEqual(['前<后 &', "quot;尾 '"])
+    expect(lines[1].getAttribute('dy')).toBe('1.1em')
+    expect(doc.querySelector('tspan[font-weight="bold"]')?.textContent).toBe('前<')
+    expect(doc.querySelector('tspan[font-style="italic"]')?.textContent).toBe('后 &')
+    // 一层还原后跨行拼读是 &quot;，不能再次成为引号。
+    expect(doc.querySelector('text')?.textContent).toBe("前<后 &quot;尾 '")
+    expect((await renderMarkup(markup, 'sequence')).querySelector('text')?.textContent)
+      .toBe('前&lt;后 &amp;quot;尾 &#39;')
+  })
+
+  describe('边标签底板的可选补测', () => {
+    const svgProto = SVGElement.prototype as SVGElement & { getBBox?: () => DOMRectInit }
+    const transform = 'scale(2) rotate(15)'
+    const box = { x: 10, y: 20, width: 20, height: 12 }
+    let savedGetBBox: typeof svgProto.getBBox
+
+    beforeEach(() => {
+      savedGetBBox = svgProto.getBBox
+      svgProto.getBBox = () => box
+    })
+    afterEach(() => {
+      if (savedGetBBox) svgProto.getBBox = savedGetBBox
+      else delete svgProto.getBBox
+    })
+
+    async function edgeMask(width: number | string = 60): Promise<Element> {
+      const doc = await renderMarkup(
+        `<g class="edgeLabel"><g transform="${transform}"><rect class="background" x="0" width="${width}" height="22"/>` +
+        '<text><tspan class="text-outer-tspan"><tspan class="text-inner-tspan">&amp;lt;=</tspan></tspan></text></g></g>',
+      )
+      expect(doc.querySelector('.edgeLabel text')?.textContent).toBe('<=')
+      return doc.querySelector('rect.background')!
+    }
+
+    it.each([
+      ['缺少 getBBox', undefined],
+      ['getBBox 抛错', () => { throw new Error('测量不可用') }],
+      ['getBBox 返回非有限值', () => ({ ...box, width: Infinity })],
+    ])('%s 时返回已还原的 SVG 及原底板', async (_name, getBBox) => {
+      svgProto.getBBox = getBBox
+      const before = document.body.childElementCount
+      const rect = await edgeMask()
+      expect(rect.getAttribute('width')).toBe('60')
+      expect(rect.parentElement?.getAttribute('transform')).toBe(transform)
+      expect(document.body.childElementCount).toBe(before)
+    })
+
+    it('缺少 document.body 时返回已还原的 SVG 及原底板', async () => {
+      const body = document.body
+      body.remove()
+      try {
+        const rect = await edgeMask()
+        expect(rect.getAttribute('width')).toBe('60')
+        expect(rect.parentElement?.getAttribute('transform')).toBe(transform)
+      } finally {
+        document.documentElement.append(body)
+      }
+    })
+
+    it.each([
+      [60, `${transform} translate(10 0)`, '24'],
+      [40, transform, '24'],
+      ['NaN', transform, 'NaN'],
+    ])('底板旧宽 %s：仅叠加有限且非零的局部平移', async (width, expectedTransform, expectedWidth) => {
+      const rect = await edgeMask(width)
+      expect(rect.parentElement?.getAttribute('transform')).toBe(expectedTransform)
+      expect(rect.getAttribute('width')).toBe(expectedWidth)
+    })
   })
 })
 

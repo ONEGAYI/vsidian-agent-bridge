@@ -1,14 +1,13 @@
-// Codex 色板与配置契约（票 #3）：迁移自 vsidian 内核 src/webview/mermaidTheme.ts
-// 的 buildCodexMermaidConfig——迁移口径是「逐值拷贝」，期望值直接从上游
-// 源码（origin/main@301d2c16）抄写，与被测实现对拍。任何一处色值、CSS
-// 行、布局参数漂移都视为迁移回归。上游实现签名：
-//   buildCodexMermaidConfig(type = 'flowchart', dark = false)
-// 六类图型分支的 themeVariables 不依赖 type（仅 state 的 themeCSS 追加
-// marker 行），期望对象按亮暗各写一份全量，逐类型调用对拍。
+// Codex 色板与配置契约：流程图保留迁移色板，钉住演进后的 ELK 路由与遮罩；
+// 其余六类图型仍对拍 vsidian 内核（origin/main@301d2c16）的明暗预设，
+// themeVariables 不依赖 type，仅 state 的 themeCSS 追加 marker 行。
 import { describe, expect, it } from 'vitest'
 import { buildCodexMermaidConfig } from '../src/codex/theme'
 
 const FONT = 'system-ui, "Segoe UI", "Microsoft YaHei", sans-serif'
+const TRANSPARENT_MEDIA_LABELS =
+  '.icon-shape, .image-shape, :is(.icon-shape, .image-shape) :is(p, rect, .labelBkg) { background-color:transparent; }\n' +
+  ':is(.icon-shape, .image-shape) rect { fill:transparent; }\n'
 
 /** 六类图型白名单（与上游一致；detectType 实际返回这些 id） */
 const SIX_DIAGRAM_TYPES = [
@@ -23,7 +22,7 @@ const SIX_DIAGRAM_TYPES = [
 ] as const
 
 describe('buildCodexMermaidConfig：流程图分支（ELK 布局）', () => {
-  it('暗色：themeVariables / flowchart / elk / themeCSS 逐值一致', () => {
+  it('暗色：画布色遮罩、SVG 标签和圆角 ELK 连线', () => {
     const config = buildCodexMermaidConfig('flowchart', true)
     expect(config).toBeDefined()
     expect(config!.theme).toBe('base')
@@ -40,24 +39,23 @@ describe('buildCodexMermaidConfig：流程图分支（ELK 布局）', () => {
       textColor: '#ffffff',
       fontSize: '14px',
       fontFamily: FONT,
-      edgeLabelBackground: 'transparent',
+      edgeLabelBackground: '#181818',
       clusterBkg: '#22344f',
       clusterBorder: '#b8b9ba',
     })
-    // ELK 布局契约：声明顺序约束（considerModelOrder + forceNodeModelOrder）
-    // 与 LINEAR_SEGMENTS 节点排布、不合边——ELK 迁移的核心参数组
+    // 声明顺序只作参考，不限制 ELK 的交叉最小化。
     expect(config!.elk).toEqual({
-      nodePlacementStrategy: 'LINEAR_SEGMENTS',
+      nodePlacementStrategy: 'BRANDES_KOEPF',
       mergeEdges: false,
       considerModelOrder: 'NODES_AND_EDGES',
-      forceNodeModelOrder: true,
+      forceNodeModelOrder: false,
     })
     expect(config!.flowchart).toEqual({
       htmlLabels: false,
       useMaxWidth: false,
       padding: 16,
       wrappingWidth: 320,
-      curve: 'linear',
+      curve: 'rounded',
       nodeSpacing: 40,
       rankSpacing: 40,
     })
@@ -66,6 +64,8 @@ describe('buildCodexMermaidConfig：流程图分支（ELK 布局）', () => {
         '.node rect.label-container { rx:16px; ry:16px; stroke-width:1px; }\n' +
         '.node polygon.label-container { fill:#22344f; }\n' +
         '.node .label, .edgeLabel { font-weight:600; }\n' +
+        '.edgeLabel rect.background { opacity:1; }\n' +
+        TRANSPARENT_MEDIA_LABELS +
         '.flowchart-link { stroke-linecap:round; stroke-linejoin:round; }',
     )
   })
@@ -86,21 +86,23 @@ describe('buildCodexMermaidConfig：流程图分支（ELK 布局）', () => {
       textColor: '#004f99',
       fontSize: '14px',
       fontFamily: FONT,
-      edgeLabelBackground: 'transparent',
+      edgeLabelBackground: '#ffffff',
       clusterBkg: '#f5faff',
       clusterBorder: '#b8b9ba',
     })
     expect(config!.elk).toEqual({
-      nodePlacementStrategy: 'LINEAR_SEGMENTS',
+      nodePlacementStrategy: 'BRANDES_KOEPF',
       mergeEdges: false,
       considerModelOrder: 'NODES_AND_EDGES',
-      forceNodeModelOrder: true,
+      forceNodeModelOrder: false,
     })
     expect(config!.themeCSS).toBe(
       '& { background-color:#ffffff; }\n' +
         '.node rect.label-container { rx:16px; ry:16px; stroke-width:1px; }\n' +
         '.node polygon.label-container { fill:#f5faff; }\n' +
         '.node .label, .edgeLabel { font-weight:600; }\n' +
+        '.edgeLabel rect.background { opacity:1; }\n' +
+        TRANSPARENT_MEDIA_LABELS +
         '.flowchart-link { stroke-linecap:round; stroke-linejoin:round; }',
     )
   })
