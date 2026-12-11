@@ -44,8 +44,8 @@ vsidian-agent-bridge/
 │   ├── vsidian-addon-sdk.d.ts # 虚拟模块 vsidian-addon-sdk 的 ambient 类型声明
 │   └── codex/                 # Mermaid Codex 主题实现（票 #3，架构见 docs/adr/0003）
 │       ├── meta.ts            # 元数据单一事实源（ADDON_ID / rendererId / 主题声明）
-│       ├── theme.ts           # buildCodexMermaidConfig——内核 mermaidTheme.ts 逐值迁移（勿凭记忆改值）
-│       ├── runtime.ts         # Mermaid 运行时包装（配置串行、源码透传和 SVG ID 隔离）
+│       ├── theme.ts           # Codex 预设：六类图型保留迁移值，流程图演进 ELK 排布、圆角连线与边标签遮罩
+│       ├── runtime.ts         # Mermaid 运行时包装（配置串行、源码透传、SVG ID 隔离与流程图标签修复）
 │       ├── loader.ts          # 独立产物装载器（resourceUri + module script 单例）
 │       ├── renderer.ts        # 渲染提供者（mount/refresh/release/exportSvg + 明暗联动）
 │       ├── host-enable.ts     # 宿主页面入口与主题候选登记

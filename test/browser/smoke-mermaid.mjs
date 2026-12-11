@@ -4,9 +4,11 @@
 // 2. detectType 实际返回值命中 Codex 白名单（真实 mermaid，非 mock）；
 // 3. 流程图 + 六类图型（时序/类/状态/ER/甘特/饼）亮暗两态渲染不抛、
 //    SVG 在场且 Codex 色值生效（暗色节点填充 #1a283d）；
-// 4. 图内显式配置优先：frontmatter theme 覆盖后仍正常出图。
+// 4. 图内显式配置优先：frontmatter theme 覆盖后仍正常出图；
+// 5. 流程图的比较符号、圆角路径与不透明遮罩，实际光栅化导出仍可用；
+// 6. 图标/图片标签保持透明，跨层走线无短台阶且不穿过其他节点矩形。
 //
-// 运行：node test/browser/smoke-mermaid.mjs（Playwright 借用 vsidian 主仓
+// 运行：设置 VSIDIAN_SOURCE_REPO 后执行 node test/browser/smoke-mermaid.mjs（Playwright 借用 vsidian 主仓
 // node_modules 与其浏览器缓存——本仓不引浏览器测试重依赖；退出码 0 = 全过）。
 import { createServer } from 'node:http'
 import { readFile, stat } from 'node:fs/promises'
@@ -51,6 +53,48 @@ const SAMPLES = [
   ['er', 'erDiagram\n  USER ||--o{ ORDER : 下单\n  USER {\n    string id\n  }'],
   ['gantt', 'gantt\n  dateFormat YYYY-MM-DD\n  section 阶段一\n  调研 :a1, 2026-01-01, 3d\n  实施 :after a1, 5d'],
   ['pie', 'pie showData\n  "A 类" : 45\n  "B 类" : 55'],
+]
+
+const FLOW_LABEL_PROBE = `flowchart LR
+  A["A & B"] -->|当前 <= 5 条| B[处理]
+  A --> C[复核]
+  B --> D[汇总]
+  C --> D`
+
+const PIXEL_GIF = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7'
+const FLOW_MEDIA_PROBE = `flowchart LR
+  A@{ icon: "circle", label: "图标", pos: "b" }
+  B@{ img: "${PIXEL_GIF}", label: "图片", w:32, h:32 }
+  A -->|边标签| B`
+
+const FLOW_ROUTE_PROBES = [
+  {
+    name: '阈值复现图', edgeCount: 5, rectCount: 5,
+    code: `flowchart TD
+  ERR["验证失败或当前截断，修正后重跑"]:::route-ERR
+  S2["2 初始化防检与三态 delta<br/>懒校验 (waveform-agent)"]:::route-S2
+  N0["回报未检出（仅 delta<br/>疑似未承载或无法证伪时可选静态风险排查）"]:::route-N0
+  N25["2.5 轻量 1 跳结构分桶选<br/>Exemplar (design-agent)"]:::route-N25
+  N3["3 下游汇总与归因分析"]:::route-N3
+  ERR --> S2
+  S2 -->|未检出且无截断| N0
+  S2 -->|已检出 <= 5 条| N3
+  S2 -->|已检出 > 5 条| N25
+  N25 --> N3`,
+  },
+  {
+    // 旧 LINEAR_SEGMENTS 在策略 → 重算边上实际产生过约 3.2px 的小台阶。
+    name: '跨层分支图', edgeCount: 8, rectCount: 6,
+    code: `flowchart TD
+  A[请求]:::route-A --> B{策略}
+  B -->|走缓存| C[命中]:::route-C
+  B -->|强制校验| D[重算并更新结果]:::route-D
+  B -->|跳过| E[直接返回]:::route-E
+  D --> F[写入缓存]:::route-F
+  E --> G[统一响应]:::route-G
+  F --> G
+  C --> G`,
+  },
 ]
 
 let failures = 0
@@ -106,6 +150,179 @@ try {
     }
     return out
   }, { port, samples: SAMPLES })
+
+  results.push(...await page.evaluate(async (code) => {
+    async function rasterize(svg) {
+      const xml = new XMLSerializer().serializeToString(svg)
+      const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }))
+      try {
+        const image = new Image()
+        image.src = url
+        await image.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = Math.ceil(svg.viewBox.baseVal.width)
+        canvas.height = Math.ceil(svg.viewBox.baseVal.height)
+        const ctx = canvas.getContext('2d')
+        ctx.drawImage(image, 0, 0, canvas.width, canvas.height)
+        return { pixels: ctx.getImageData(0, 0, canvas.width, canvas.height).data, png: canvas.toDataURL('image/png') }
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
+
+    const checks = []
+    for (const [dark, channel] of [[false, 255], [true, 24]]) {
+      const name = `流程图 ${dark ? '暗' : '亮'}：比较符、ELK 圆角及 PNG 实色遮罩`
+      const graph = document.createElement('div')
+      try {
+        graph.innerHTML = (await globalThis.__vsidianCodexMermaid.render(`flow-label-${channel}`, code, dark)).svg
+        document.body.append(graph)
+        const svg = graph.querySelector('svg')
+        const text = svg.querySelector('.edgeLabel .label:has(rect.background) text')
+        const rect = text.parentElement.querySelector('rect.background')
+        const { fill, opacity, fillOpacity } = getComputedStyle(rect)
+        const canvasColor = getComputedStyle(svg).backgroundColor
+        const label = text.textContent
+        const svgLabels = !svg.querySelector('foreignObject') && svg.querySelector('.node text')?.textContent === 'A & B'
+        const rounded = [...svg.querySelectorAll('path.flowchart-link')].some((path) => path.getAttribute('d').includes('Q'))
+        const maskBox = rect.getBBox()
+        const textBox = text.getBBox()
+        const padLeft = textBox.x - maskBox.x
+        const padRight = maskBox.x + maskBox.width - textBox.x - textBox.width
+        const padding = [padLeft, padRight].every((pad) => pad >= 1 && pad <= 5)
+        const { pixels, png } = await rasterize(svg)
+        // 对同一张 SVG 只关闭底板再光栅化，验证底板实际盖住了非底色像素，
+        // 而不只是 CSS 看起来正确。其余文字和连线保持不变。
+        rect.style.opacity = '0'
+        const unmasked = (await rasterize(svg)).pixels
+        let covered = 0
+        for (let i = 0; i < pixels.length; i += 4) {
+          if (pixels[i] === channel && pixels[i + 1] === channel && pixels[i + 2] === channel && pixels[i + 3] === 255 &&
+              (unmasked[i] !== channel || unmasked[i + 1] !== channel || unmasked[i + 2] !== channel)) covered++
+        }
+        checks.push({
+          name,
+          ok: label === '当前 <= 5 条' && svgLabels && rounded && padding &&
+            fill === canvasColor && fill === `rgb(${channel}, ${channel}, ${channel})` &&
+            opacity === '1' && fillOpacity === '1' && covered > 0 && png.startsWith('data:image/png;base64,'),
+          detail: JSON.stringify({ label, svgLabels, rounded, fill, canvasColor, opacity, fillOpacity, padLeft, padRight, covered }),
+        })
+      } catch (e) {
+        checks.push({ name, ok: false, detail: String(e).slice(0, 160) })
+      } finally {
+        graph.remove()
+      }
+    }
+    return checks
+  }, FLOW_LABEL_PROBE))
+
+  results.push(...await page.evaluate(async (code) => {
+    const checks = []
+    for (const dark of [false, true]) {
+      const graph = document.createElement('div')
+      const name = `流程图 ${dark ? '暗' : '亮'}：图标和图片标签不继承边标签底色`
+      try {
+        graph.innerHTML = (await globalThis.__vsidianCodexMermaid.render(`flow-media-${dark}`, code, dark)).svg
+        document.body.append(graph)
+        const media = ['.icon-shape', '.image-shape'].map((selector) => {
+          const node = graph.querySelector(selector)
+          const rect = node.querySelector('.label rect.background')
+          const { fill, backgroundColor } = getComputedStyle(rect)
+          return { fill, backgroundColor, groupBackground: getComputedStyle(node).backgroundColor, width: rect.getBBox().width }
+        })
+        const edge = getComputedStyle(graph.querySelector('.edgeLabel rect.background'))
+        const transparent = 'rgba(0, 0, 0, 0)'
+        const ok = media.every((m) => m.width > 0 && [m.fill, m.backgroundColor, m.groupBackground].every((v) => v === transparent)) &&
+          Boolean(graph.querySelector('.image-shape image')) &&
+          edge.fill === getComputedStyle(graph.querySelector('svg')).backgroundColor && edge.opacity === '1'
+        checks.push({ name, ok, detail: JSON.stringify({ media, edgeFill: edge.fill, edgeOpacity: edge.opacity }) })
+      } catch (e) {
+        checks.push({ name, ok: false, detail: String(e) })
+      } finally {
+        graph.remove()
+      }
+    }
+    return checks
+  }, FLOW_MEDIA_PROBE))
+
+  results.push(...await page.evaluate(async (probes) => {
+    const checks = []
+    for (const [index, probe] of probes.entries()) {
+      const name = `${probe.name}：无 ≤5px 直角短台阶，不穿过第三方节点矩形`
+      const graph = document.createElement('div')
+      try {
+        graph.innerHTML = (await globalThis.__vsidianCodexMermaid.render(`flow-route-${index}`, probe.code, true)).svg
+        document.body.append(graph)
+        const paths = [...graph.querySelectorAll('path.flowchart-link')]
+        const rects = [...graph.querySelectorAll('.node rect.label-container')].map((rect) => ({
+          id: [...rect.closest('.node').classList].find((cls) => cls.startsWith('route-')).slice(6),
+          box: rect.getBBox(), inverse: rect.getCTM().inverse(),
+        }))
+        const eps = 1e-4
+        const step = 0.5
+        const tinySteps = []
+        const intrusions = new Set()
+        let pairs = 0
+        for (const path of paths) {
+          const id = path.dataset.id
+          const [, from, to] = /^L_([A-Z0-9]+)_([A-Z0-9]+)_\d+_\d+$/.exec(id)
+          // data-points 是绘制圆角前的走线点；合并重复点和同向段后检查短台阶。
+          const points = JSON.parse(atob(path.dataset.points))
+          if (points.length < 2 || !points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) {
+            throw new Error(`缺少有效走线点：${id}`)
+          }
+          const runs = []
+          for (let i = 1; i < points.length; i++) {
+            const dx = points[i].x - points[i - 1].x
+            const dy = points[i].y - points[i - 1].y
+            const length = Math.hypot(dx, dy)
+            if (length < eps) continue
+            const axis = Math.abs(dy) < eps ? 'x' : Math.abs(dx) < eps ? 'y' : null
+            const sign = Math.sign(axis === 'x' ? dx : dy)
+            const previous = runs.at(-1)
+            if (axis && previous?.axis === axis && previous.sign === sign) previous.length += length
+            else runs.push({ axis, sign, length })
+          }
+          for (let i = 1; i < runs.length - 1; i++) {
+            const [prev, turn, next] = runs.slice(i - 1, i + 2)
+            if (turn.axis && turn.length <= 5 + eps && prev.axis && prev.axis !== turn.axis &&
+                prev.axis === next.axis && prev.sign === next.sign) tinySteps.push([id, turn.length])
+          }
+
+          // 用 Chromium 实际生成的 SVG 曲线做碰撞检查。矩形按半个采样步长
+          // 外扩到局部坐标，避免路径在两次采样之间穿入而未被发现。
+          const pathMatrix = path.getCTM()
+          const obstacles = rects.filter((r) => r.id !== from && r.id !== to).map((r) => {
+            const matrix = r.inverse.multiply(pathMatrix)
+            return { ...r, matrix, dx: step / 2 * Math.hypot(matrix.a, matrix.c), dy: step / 2 * Math.hypot(matrix.b, matrix.d) }
+          })
+          pairs += obstacles.length
+          const length = path.getTotalLength()
+          if (!(length > 0 && Number.isFinite(length))) throw new Error(`无有效路径长度：${id}`)
+          const segments = Math.ceil(length / step)
+          for (let i = 0; i <= segments; i++) {
+            const point = path.getPointAtLength(i / segments * length)
+            for (const { id: node, box, matrix, dx, dy } of obstacles) {
+              const p = point.matrixTransform(matrix)
+              if (p.x >= box.x - dx && p.x <= box.x + box.width + dx &&
+                  p.y >= box.y - dy && p.y <= box.y + box.height + dy) intrusions.add(`${id} → ${node}`)
+            }
+          }
+        }
+        checks.push({
+          name,
+          ok: paths.length === probe.edgeCount && rects.length === probe.rectCount && pairs > 0 &&
+            tinySteps.length === 0 && intrusions.size === 0,
+          detail: JSON.stringify({ paths: paths.length, rects: rects.length, pairs, tinySteps, intrusions: [...intrusions] }),
+        })
+      } catch (e) {
+        checks.push({ name, ok: false, detail: String(e) })
+      } finally {
+        graph.remove()
+      }
+    }
+    return checks
+  }, FLOW_ROUTE_PROBES))
 
   // Vsidian 切到阅读模式时，实时预览的 SVG 仍在文档中，只是隐藏。
   const sequence = SAMPLES.find(([name]) => name === 'sequence')[1] +

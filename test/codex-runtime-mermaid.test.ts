@@ -10,7 +10,7 @@
 //   边框；并发同图型异明暗（pie dark/dark/light）时第二张输出白背景。
 // - P2 错误 SVG 遗留：mermaid 解析失败时向 document.body 插入错误图
 //   临时根（d<id>）再 reject，组件不清理则 mount+refresh 后 body 残留。
-import { beforeAll, describe, expect, it } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
 import mermaid from 'mermaid'
 import elkLayouts from '@mermaid-js/layout-elk'
 import { createCodexMermaidApi } from '../src/codex/runtime'
@@ -54,6 +54,82 @@ function leftoverTempRoots(): string[] {
     .map((el) => el.id)
     .filter((id) => id.startsWith('d'))
 }
+
+describe('真实 mermaid：流程图的纯 SVG 标签', () => {
+  it.each(['x <= 5', 'x >= 2', 'x < 9', 'x > 1', 'A & B', 'x <= 5 & y >= 2'])('节点与边都显示 %s', async (label) => {
+    const api = createCodexMermaidApi(mermaid)
+    api.initialize(SITE_CONFIG)
+    const code = `flowchart LR\n  A["${label}"] -->|"${label}"| B[终点]`
+    const { svg } = await api.render('comparison', code, false)
+    // 通过 XML 解析检查实际呈现的文字；原始 SVG 仍须转义保留字符。
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    expect(doc.querySelector('parsererror, foreignObject')).toBeNull()
+    expect(doc.querySelector('.node text')?.textContent).toBe(label)
+    expect(doc.querySelector('.edgeLabel text')?.textContent).toBe(label)
+  })
+
+  it.each([
+    ['#quot;x#quot;', '"x"'],
+    ['&quot;x&quot;', '"x"'],
+    ['&apos;x&apos;', "'x'"],
+    ['#39;x#39;', "'x'"],
+  ])('节点与边都显示引号：%s → %s', async (encoded, display) => {
+    const api = createCodexMermaidApi(mermaid)
+    api.initialize(SITE_CONFIG)
+    const { svg } = await api.render('quoted', `flowchart LR\n  A["${encoded}"] -->|"${encoded}"| B[终点]`, false)
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    expect(doc.querySelector('parsererror, foreignObject')).toBeNull()
+    expect(doc.querySelector('.node text')?.textContent).toBe(display)
+    expect(doc.querySelector('.edgeLabel text')?.textContent).toBe(display)
+  })
+
+  it('窄节点与自动折行的边标签都能还原跨行的四种实体', async () => {
+    const proto = SVGElement.prototype as SVGElement & Pick<SVGTextContentElement, 'getComputedTextLength'>
+    const measure = vi.spyOn(proto, 'getComputedTextLength').mockImplementation(function (this: SVGElement) {
+      return (this.textContent?.length ?? 0) * 10
+    })
+    try {
+      const api = createCodexMermaidApi(mermaid)
+      api.initialize(SITE_CONFIG)
+      const encoded = '&lt;&gt;&amp;&quot;'
+      // 节点每行 3 字符；边每行 20 字符，用四种前缀长度分别切进四个实体。
+      const prefixes = [18, 14, 10, 5].map((length) => 'm'.repeat(length))
+      const code = [
+        '---', 'config:', '  flowchart:', '    wrappingWidth: 30', '---', 'flowchart LR',
+        `  A["${encoded}"]`,
+        ...prefixes.map((prefix, i) => `  A -->|"${prefix}${encoded}"| B${i}[尾]`),
+      ].join('\n')
+      const { svg } = await api.render('wrapped-entities', code, true)
+      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+      expect(doc.querySelector('parsererror, foreignObject')).toBeNull()
+      const node = doc.querySelector('.node text')!
+      const edges = [...doc.querySelectorAll('.edgeLabel text')].filter((text) => text.textContent)
+      expect(node.textContent).toBe('<>&"')
+      expect(edges.map((text) => text.textContent)).toEqual(prefixes.map((prefix) => prefix + '<>&"'))
+      for (const label of [node, ...edges]) expect(label.querySelectorAll('.text-outer-tspan').length).toBeGreaterThan(1)
+    } finally {
+      measure.mockRestore()
+    }
+  })
+
+  it('只解一层实体，以文本呈现类标签字符串，并保留换行与强调', async () => {
+    const api = createCodexMermaidApi(mermaid)
+    api.initialize(SITE_CONFIG)
+    const literal = '&lt;i&gt;x&lt;/i&gt; &amp;lt;'
+    const code = [
+      'flowchart TD',
+      `  A["${literal}"] -->|"${literal}"| B["n <= 5 **重点**<br/>下一行"]`,
+    ].join('\n')
+    const { svg } = await api.render('literal-label', code, true)
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    expect(doc.querySelector('parsererror, foreignObject, i')).toBeNull()
+    expect(doc.querySelector('.node text')?.textContent).toBe('<i>x</i> &lt;')
+    expect(doc.querySelector('.edgeLabel text')?.textContent).toBe('<i>x</i> &lt;')
+    expect([...doc.querySelectorAll('.node .text-outer-tspan')].slice(1).map((line) => line.textContent))
+      .toEqual(['n <= 5 重点', '下一行'])
+    expect(doc.querySelector('.node tspan[font-weight="bold"]')?.textContent?.trim()).toBe('重点')
+  })
+})
 
 /** 微任务 flush：真实 mermaid 渲染链多级 await，轮询直至谓词成立 */
 async function flushUntil(predicate: () => boolean, rounds = 200): Promise<void> {
