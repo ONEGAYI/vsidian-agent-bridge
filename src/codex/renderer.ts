@@ -1,7 +1,7 @@
 // Codex 渲染提供者（票 #3）：平台 AddonRendererRegistration 的 Mermaid
 // 实现——mount 渲染 SVG、refresh 就地重渲、release 退出跟踪、exportSvg
-// 供图表弹窗与导出取图（快照语义：SVG 背景已由 Codex 预设的 themeCSS
-// 烘焙进内嵌 <style>，导出原文即带背景）。
+// 供图表弹窗与导出取图（快照语义：SVG 背景已由 Codex 色板
+// 写入 SVG 根样式，导出原文即带背景）。
 //
 // 明暗联动：onThemeChange 由页面工厂直连 sdk.themeEnvironment.onChange——
 // VSCode 实际生效主题变化时重渲染全部已挂载容器（H-U07：文档内已挂载
@@ -45,7 +45,7 @@ function errorMessage(e: unknown): string {
 /** 创建 Codex Mermaid 渲染提供者 */
 export function createCodexRenderer(deps: CodexRendererDeps): CodexRenderer {
   /** 已挂载容器 → 围栏源码（明暗联动与迟到结果判定的跟踪集） */
-  const mounted = new Map<HTMLElement, string>()
+  const mounted = new Map<HTMLElement, { code: string }>()
   let dark = deps.getEnv().dark
   let seq = 0
 
@@ -71,8 +71,11 @@ export function createCodexRenderer(deps: CodexRendererDeps): CodexRenderer {
   }
 
   async function renderInto(container: HTMLElement, code: string): Promise<void> {
+    // 按请求身份检查，同码的浅色旧图也不能覆盖先完成的暗色新图。
+    const request = { code }
+    mounted.set(container, request)
     const api = await deps.loadApi()
-    if (!mounted.has(container)) {
+    if (mounted.get(container) !== request) {
       return // 装载期间容器已退场
     }
     if (!api) {
@@ -82,12 +85,12 @@ export function createCodexRenderer(deps: CodexRendererDeps): CodexRenderer {
     seq += 1
     try {
       const { svg } = await api.render(`vscx-mmd-${seq}`, code, dark)
-      if (!mounted.has(container)) {
+      if (mounted.get(container) !== request) {
         return // 渲染期间容器已退场：迟到结果不回插
       }
       applySvg(container, svg)
     } catch (e) {
-      if (!mounted.has(container)) {
+      if (mounted.get(container) !== request) {
         return
       }
       applyError(container, code, errorMessage(e))
@@ -102,12 +105,10 @@ export function createCodexRenderer(deps: CodexRendererDeps): CodexRenderer {
     exportFormats: ['svg'],
     mount(container: HTMLElement, code: string, _ctx: AddonRendererMountContext): void {
       container.setAttribute(STATE_ATTR, 'rendering')
-      mounted.set(container, code)
       void renderInto(container, code)
     },
     refresh(container: HTMLElement, code: string, _ctx: AddonRendererMountContext): void {
       container.setAttribute(STATE_ATTR, 'rendering')
-      mounted.set(container, code)
       void renderInto(container, code)
     },
     release(container: HTMLElement, _ctx: AddonRendererMountContext): void {
@@ -127,7 +128,7 @@ export function createCodexRenderer(deps: CodexRendererDeps): CodexRenderer {
         return // 等值跳过（重复明暗不触发重渲染）
       }
       dark = env.dark
-      for (const [container, code] of [...mounted]) {
+      for (const [container, { code }] of [...mounted]) {
         if (!container.isConnected) {
           mounted.delete(container) // 视口回收/CM6 丢弃：顺带清理跟踪
           continue
