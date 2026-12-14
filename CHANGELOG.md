@@ -4,9 +4,20 @@
 
 ## Unreleased - 开发中
 
+## [0.4.0] - 2026-12-14
+
+Codex 主题的 Mermaid 渲染器切换为按图型加载的 Pele，脚本体积大幅缩减；流程图新增内嵌图片、Font Awesome 4 图标与公式支持，并保留 Codex 亮暗配色与圆角折线。无需修改已有笔记。
+
 ### 改进
 
-- Mermaid 图表按图型加载，普通流程图首次打开时需要的脚本更小。流程图支持内嵌图片、Font Awesome 4 图标和 `$$…$$` 公式。Codex 主题继续使用圆角折线，节点位置和换行可能随布局调整。
+**Mermaid 图表改由 Pele 按图型按需渲染**（[PR #14](https://github.com/ONEGAYI/vsidian-agent-bridge/pull/14)）
+
+- 内置图表渲染器切换为 Pele 1.13.0，按图型懒加载，总图表脚本体积缩减 66%，普通流程图首次打开所需脚本减少 92%。
+- 流程图新增支持内嵌图片、仅含单张 `<img>` 的旧标签、本地 Font Awesome 4 图标及 `$$…$$` 公式，节点文字颜色同步作用于图标与公式。
+- 保留 Codex 亮暗色板、流程图源码方向、圆角折线与间距设置，逐图支持 `frontmatter`、`%%{init}%%`、`classDef`、`style` 及常用 `themeCSS` 样式覆盖。
+- 原 `layout: elk` 映射为圆角折线，ELK 专有参数不再生效，个别图表的节点位置与换行可能随布局有所变化。
+
+> **版本兼容**：Vsidian 1.1.0 及以上可用（行内公式还原需 1.8.0 及以上，块公式还原需 1.9.0 及以上）。原扩展可直接升级，设置与主题选择保持不变。
 
 ## [0.3.2] - 2026-12-11
 
@@ -119,6 +130,7 @@ Vsidian Codex Bridge 更名为 Vsidian Agent Bridge。新版可在粘贴时还�
 - Marketplace 图标未设置：本仓暂无图标资产，Marketplace 页面使用默认占位（决策见 ADR-0004）。
 
 <!-- 变更链接
+0.4.0: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.3.2...v0.4.0
 0.3.2: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.3.1...v0.3.2
 0.3.1: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.3.0...v0.3.1
 0.2.0: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.1.2...v0.2.0
