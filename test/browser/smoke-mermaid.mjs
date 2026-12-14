@@ -1,7 +1,8 @@
+import { checkPeleCompatibility } from './peleCompatibility.mjs'
 // 浏览器层冒烟（票 #3 尽力项）：在真实 Chromium 中装载 dist/mermaid.js
 // esm 分块产物，验证——
-// 1. 产物在浏览器可装载（动态分块 import 解析、ELK 懒加载）；
-// 2. detectType 实际返回值命中 Codex 白名单（真实 mermaid，非 mock）；
+// 1. 产物在浏览器可装载（动态分块 import 解析、图型懒加载）；
+// 2. detectType 实际返回值命中 Codex 白名单（真实 Pele，非 mock）；
 // 3. 流程图 + 六类图型（时序/类/状态/ER/甘特/饼）亮暗两态渲染不抛、
 //    SVG 在场且 Codex 色值生效（暗色节点填充 #1a283d）；
 // 4. 图内显式配置优先：frontmatter theme 覆盖后仍正常出图；
@@ -98,7 +99,7 @@ const FLOW_ROUTE_PROBES = [
 ]
 
 let failures = 0
-const browser = await chromium.launch()
+const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
 try {
   const page = await browser.newPage()
   await page.goto(`http://127.0.0.1:${port}/?id=42&platform=electron`, { waitUntil: 'commit' }).catch(() => {})
@@ -111,7 +112,7 @@ try {
     if (!api) {
       return [{ name: '装载', ok: false, detail: 'globalThis.__vsidianCodexMermaid 未挂上' }]
     }
-    out.push({ name: '装载 dist/mermaid.js（含分块与 ELK 懒加载）', ok: true, detail: '' })
+    out.push({ name: '装载 dist/mermaid.js（含分块与 图型懒加载）', ok: true, detail: '' })
     api.initialize({ securityLevel: 'strict', startOnLoad: false, theme: 'default' })
     for (const [name, code] of samples) {
       for (const dark of [false, true]) {
@@ -151,7 +152,7 @@ try {
     return out
   }, { port, samples: SAMPLES })
 
-  results.push(...await page.evaluate(async (code) => {
+  results.push(...await page.evaluate(async ({ code, mediaCode }) => {
     async function rasterize(svg) {
       const xml = new XMLSerializer().serializeToString(svg)
       const url = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml' }))
@@ -172,13 +173,13 @@ try {
 
     const checks = []
     for (const [dark, channel] of [[false, 255], [true, 24]]) {
-      const name = `流程图 ${dark ? '暗' : '亮'}：比较符、ELK 圆角及 PNG 实色遮罩`
+      const name = `流程图 ${dark ? '暗' : '亮'}：比较符、Pele 圆角及 PNG 实色遮罩`
       const graph = document.createElement('div')
       try {
         graph.innerHTML = (await globalThis.__vsidianCodexMermaid.render(`flow-label-${channel}`, code, dark)).svg
         document.body.append(graph)
         const svg = graph.querySelector('svg')
-        const text = svg.querySelector('.edgeLabel .label:has(rect.background) text')
+        const text = svg.querySelector('.edgeLabel:has(rect.background) text')
         const rect = text.parentElement.querySelector('rect.background')
         const { fill, opacity, fillOpacity } = getComputedStyle(rect)
         const canvasColor = getComputedStyle(svg).backgroundColor
@@ -213,28 +214,37 @@ try {
         graph.remove()
       }
     }
-    return checks
-  }, FLOW_LABEL_PROBE))
-
-  results.push(...await page.evaluate(async (code) => {
-    const checks = []
     for (const dark of [false, true]) {
       const graph = document.createElement('div')
       const name = `流程图 ${dark ? '暗' : '亮'}：图标和图片标签不继承边标签底色`
       try {
-        graph.innerHTML = (await globalThis.__vsidianCodexMermaid.render(`flow-media-${dark}`, code, dark)).svg
+        graph.innerHTML = (await globalThis.__vsidianCodexMermaid.render(`flow-media-${dark}`, mediaCode, dark)).svg
         document.body.append(graph)
-        const media = ['.icon-shape', '.image-shape'].map((selector) => {
-          const node = graph.querySelector(selector)
-          const rect = node.querySelector('.label rect.background')
-          const { fill, backgroundColor } = getComputedStyle(rect)
-          return { fill, backgroundColor, groupBackground: getComputedStyle(node).backgroundColor, width: rect.getBBox().width }
-        })
+        const svg = graph.querySelector('svg')
+        const bounds = svg.getBoundingClientRect()
+        const background = getComputedStyle(svg).backgroundColor
         const edge = getComputedStyle(graph.querySelector('.edgeLabel rect.background'))
-        const transparent = 'rgba(0, 0, 0, 0)'
-        const ok = media.every((m) => m.width > 0 && [m.fill, m.backgroundColor, m.groupBackground].every((v) => v === transparent)) &&
-          Boolean(graph.querySelector('.image-shape image')) &&
-          edge.fill === getComputedStyle(graph.querySelector('svg')).backgroundColor && edge.opacity === '1'
+        // 先确认文字有实际墨迹，再隐藏文字。区域内任何形状的遮罩都会留下非透明像素。
+        const labels = ['.pele-shape-icon', '.pele-shape-imageSquare'].map(s => svg.querySelector(s + ' text'))
+        const regions = labels.map(label => label.getBoundingClientRect())
+        svg.style.backgroundColor = 'transparent'
+        const before = (await rasterize(svg)).pixels
+        for (const label of labels) label.style.opacity = '0'
+        const after = (await rasterize(svg)).pixels
+        const media = regions.map(region => {
+          let ink = 0, mask = 0
+          for (let y = Math.ceil(region.top - bounds.top); y < Math.floor(region.bottom - bounds.top); y++) {
+            for (let x = Math.ceil(region.left - bounds.left); x < Math.floor(region.right - bounds.left); x++) {
+              const alpha = (y * Math.ceil(bounds.width) + x) * 4 + 3
+              if (before[alpha]) ink++
+              if (after[alpha]) mask++
+            }
+          }
+          return { ink, mask }
+        })
+        const ok = media.every(m => m.ink > 0 && m.mask === 0) &&
+          Boolean(graph.querySelector('.pele-shape-imageSquare image')) &&
+          edge.fill === background && edge.opacity === '1'
         checks.push({ name, ok, detail: JSON.stringify({ media, edgeFill: edge.fill, edgeOpacity: edge.opacity }) })
       } catch (e) {
         checks.push({ name, ok: false, detail: String(e) })
@@ -243,7 +253,7 @@ try {
       }
     }
     return checks
-  }, FLOW_MEDIA_PROBE))
+  }, { code: FLOW_LABEL_PROBE, mediaCode: FLOW_MEDIA_PROBE }))
 
   results.push(...await page.evaluate(async (probes) => {
     const checks = []
@@ -264,10 +274,11 @@ try {
         const intrusions = new Set()
         let pairs = 0
         for (const path of paths) {
-          const id = path.dataset.id
-          const [, from, to] = /^L_([A-Z0-9]+)_([A-Z0-9]+)_\d+_\d+$/.exec(id)
-          // data-points 是绘制圆角前的走线点；合并重复点和同向段后检查短台阶。
-          const points = JSON.parse(atob(path.dataset.points))
+          const id = path.parentElement.dataset.id
+          const [, from, to] = /^L_([A-Z0-9]+)_([A-Z0-9]+)_\d+$/.exec(id)
+          // Pele 以绝对坐标绘制直线和二次曲线。将 Q 的控制点还原为折线拐角。
+          const points = [...path.getAttribute('d').matchAll(/[MLQ](-?[\d.]+),(-?[\d.]+)/g)]
+            .map(([,x,y]) => ({ x: Number(x), y: Number(y) }))
           if (points.length < 2 || !points.every(({ x, y }) => Number.isFinite(x) && Number.isFinite(y))) {
             throw new Error(`缺少有效走线点：${id}`)
           }
@@ -339,16 +350,15 @@ try {
   }, sequence)
   const reading = page.locator('#sequence-reading-probe svg')
   const { styledArrows, notePreserved } = await reading.evaluate((svg) => {
-    const lines = [...svg.querySelectorAll('[marker-end]')]
+    const lines = [...svg.querySelectorAll('.pele-message > path:not(.pele-marker)')]
     const styledArrows = lines.filter((line) => {
-      const target = document.getElementById(line.getAttribute('marker-end').slice(5, -1))
-      return target?.ownerSVGElement === svg &&
-        getComputedStyle(target.firstElementChild).fill === getComputedStyle(line).stroke
+      const target = line.parentElement.querySelector('.pele-marker')
+      return target?.ownerSVGElement === svg && getComputedStyle(target).fill === getComputedStyle(line).stroke
     }).length
     return { styledArrows, notePreserved: svg.textContent.includes('保留文字 #arrowhead') }
   })
   const withArrows = await reading.screenshot()
-  await reading.locator('[marker-end]').evaluateAll((lines) => lines.forEach((line) => line.removeAttribute('marker-end')))
+  await reading.locator('.pele-marker').evaluateAll((lines) => lines.forEach((line) => line.remove()))
   const arrowheadsPainted = !withArrows.equals(await reading.screenshot())
   results.push({
     name: '隐藏实时预览后，阅读时序图的请求与响应箭头仍按主题色绘制',
@@ -373,18 +383,15 @@ try {
     graph.innerHTML = svg
     document.body.append(graph)
     const line = graph.querySelector('.messageLine0')
-    const ref = line.getAttribute('marker-end')
-    const marker = document.getElementById(ref.slice(ref.lastIndexOf('#') + 1, -1))
-    const style = marker && getComputedStyle(marker.firstElementChild)
-    const { fill, stroke, opacity } = style ?? {}
+    const marker = line.parentElement.querySelector('.pele-marker')
+    const { fill, stroke, opacity } = getComputedStyle(marker)
     const strokeWidth = getComputedStyle(line).strokeWidth
-    const absolute = ref.includes('platform') && ref.lastIndexOf('#') > 'url('.length
-    const external = graph.querySelector('style').textContent.includes('https://example.invalid/f.svg#arrowhead')
+    const selfContained = !graph.querySelector('[marker-end]') && !svg.includes('example.invalid')
     return {
-      name: '时序图保留自定义选择器、带查询串的同文档绝对箭头地址和外部链接',
+      name: '时序图保留旧 marker 选择器的实际颜色、透明度和线宽，箭头无需跨图引用',
       ok: fill === 'rgb(230, 0, 38)' && stroke === 'rgb(0, 87, 184)' &&
-        opacity === '0.75' && strokeWidth === '3px' && absolute && external,
-      detail: JSON.stringify({ fill, stroke, opacity, strokeWidth, absolute, external }),
+        opacity === '0.75' && strokeWidth === '3px' && selfContained,
+      detail: JSON.stringify({ fill, stroke, opacity, strokeWidth, selfContained }),
     }
   }, sequence))
 
@@ -401,6 +408,7 @@ try {
     return { name: '甘特图保留带标点 ID 的显式样式', ok: fill === 'rgb(230, 0, 38)', detail: fill }
   }))
 
+  await checkPeleCompatibility(page, '__vsidianCodexMermaid')
   for (const r of results) {
     if (!r.ok) failures += 1
     console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.detail ? `（${r.detail}）` : ''}`)

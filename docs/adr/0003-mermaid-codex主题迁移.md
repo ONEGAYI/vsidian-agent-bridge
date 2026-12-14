@@ -4,6 +4,12 @@
 - 背景：以主题关联的渲染提供者（mermaid 语言）重新提供 Codex 主题，能力对齐内核退役前行为（亮暗色板、ELK 布局、六类图型、导出背景、图内显式配置优先）。迁移源是 vsidian 内核 `src/webview/mermaidTheme.ts` / `mermaidEntry.ts` / `mermaidRender.ts`（origin/main@`301d2c16`）。
 - 关联：[ADR-0001](0001-脚手架构建与vendor快照.md)（构建桥与 vendor 快照）；上游规格 docs/specs/addon-themes.md 与 ADR-0017（以 T07 实现为准）。
 
+## 2026-12-14 渲染引擎更新
+
+以下原决策中的 Mermaid 11、ELK 分块、全局配置队列和旧 SVG 修补由 Pele 1.13.0 适配取代。组件仍独立打包，保留私有装载入口和平台的挂载、导出、停用回退协议。按图型动态装载，渲染请求携带各自的主题与 ID 前缀。流程图保留源码方向，使用 step 走线。图内配置覆盖范围见 README。
+
+两个仓库可以分别构建。更新引擎时同步本体 `src/webview/pele/` 与本仓 `src/codex/pele/`、两端的 `test/browser/peleCompatibility.mjs` 及依赖锁版。可从本仓用 `diff -ru "$VSIDIAN_SOURCE_REPO/src/webview/pele" src/codex/pele` 和 `cmp "$VSIDIAN_SOURCE_REPO/test/browser/peleCompatibility.mjs" test/browser/peleCompatibility.mjs` 复核。浏览器验证使用本体的 graphicPopup 和组件的 smoke-mermaid。
+
 ## 决策一：Mermaid 运行时组件自带打包，版本对齐上游本体版本线
 
 **采纳**：devDependencies 加 `mermaid@11.12.2` 与 `@mermaid-js/layout-elk@0.2.0`（elkjs 0.9.3 为其传递依赖）——版本**逐字对齐 vsidian 主仓 lockfile 的实际版本线**，不自行管理升级（跟随上游升级 = 重新对齐，色板契约测试同步验证）。

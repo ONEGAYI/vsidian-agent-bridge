@@ -1,18 +1,6 @@
 // @vitest-environment jsdom
-// 真实 mermaid 运行时回归（PR #5 审查 P1/P2）：不 mock mermaid 内部逻辑，
-// 直接 import 本仓锁定的 mermaid@11.12.2 与 @mermaid-js/layout-elk@0.2.0
-// （devDependencies 与产物同版本线），jsdom 仅补 SVG 几何测量——无布局
-// 引擎下 getBBox 等返回固定值，渲染管线即可走通（对齐审查复现验证方式）。
-//
-// 覆盖两组审查实证的回归形态：
-// - P1 并发配置串扰：一屏多图并发 mount（sequence→flowchart→pie）时后图
-//   initialize 覆盖前图尚未消费的全局配置——中间流程图丢失 Codex 圆角/
-//   边框；并发同图型异明暗（pie dark/dark/light）时第二张输出白背景。
-// - P2 错误 SVG 遗留：mermaid 解析失败时向 document.body 插入错误图
-//   临时根（d<id>）再 reject，组件不清理则 mount+refresh 后 body 残留。
-import { beforeAll, describe, expect, it, vi } from 'vitest'
-import mermaid from 'mermaid'
-import elkLayouts from '@mermaid-js/layout-elk'
+// 真实 Pele 渲染器，覆盖标签、明暗并发、错误回退和提供者生命周期。
+import { describe, expect, it } from 'vitest'
 import { createCodexMermaidApi } from '../src/codex/runtime'
 import { createCodexRenderer } from '../src/codex/renderer'
 
@@ -26,28 +14,6 @@ const CODE_FLOWCHART = 'flowchart TD\n  A[开始] --> B{判断}\n  B -->|是| C[
 const CODE_SEQUENCE = 'sequenceDiagram\n  participant U as 用户\n  participant S as 服务\n  U->>S: 请求\n  S-->>U: 响应'
 const CODE_PIE = 'pie showData\n  "A 类" : 45\n  "B 类" : 55'
 
-beforeAll(() => {
-  // flowchart 的 Codex 预设 layout:'elk'——与产物入口（mermaid-entry.ts）
-  // 同款注册，否则 ELK 布局器缺失渲染失败
-  mermaid.registerLayoutLoaders(elkLayouts)
-  // jsdom 无布局引擎：补 SVG 测量 API（mermaid 文本测量依赖 getBBox /
-  // getComputedTextLength / getTotalLength，返回固定值即可走通管线）
-  const proto = SVGElement.prototype as SVGElement & {
-    getBBox?: () => DOMRectInit
-    getComputedTextLength?: () => number
-    getTotalLength?: () => number
-  }
-  proto.getBBox = function getBBox() {
-    return { x: 0, y: 0, width: 120, height: 36 }
-  }
-  proto.getComputedTextLength = function getComputedTextLength() {
-    return 96
-  }
-  proto.getTotalLength = function getTotalLength() {
-    return 64
-  }
-})
-
 /** body 中 mermaid 渲染临时根（d<id> 容器）残留检测 */
 function leftoverTempRoots(): string[] {
   return [...document.body.children]
@@ -55,9 +21,9 @@ function leftoverTempRoots(): string[] {
     .filter((id) => id.startsWith('d'))
 }
 
-describe('真实 mermaid：流程图的纯 SVG 标签', () => {
+describe('真实 Pele：流程图的纯 SVG 标签', () => {
   it.each(['x <= 5', 'x >= 2', 'x < 9', 'x > 1', 'A & B', 'x <= 5 & y >= 2'])('节点与边都显示 %s', async (label) => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     const code = `flowchart LR\n  A["${label}"] -->|"${label}"| B[终点]`
     const { svg } = await api.render('comparison', code, false)
@@ -74,7 +40,7 @@ describe('真实 mermaid：流程图的纯 SVG 标签', () => {
     ['&apos;x&apos;', "'x'"],
     ['#39;x#39;', "'x'"],
   ])('节点与边都显示引号：%s → %s', async (encoded, display) => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     const { svg } = await api.render('quoted', `flowchart LR\n  A["${encoded}"] -->|"${encoded}"| B[终点]`, false)
     const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
@@ -84,36 +50,29 @@ describe('真实 mermaid：流程图的纯 SVG 标签', () => {
   })
 
   it('窄节点与自动折行的边标签都能还原跨行的四种实体', async () => {
-    const proto = SVGElement.prototype as SVGElement & Pick<SVGTextContentElement, 'getComputedTextLength'>
-    const measure = vi.spyOn(proto, 'getComputedTextLength').mockImplementation(function (this: SVGElement) {
-      return (this.textContent?.length ?? 0) * 10
-    })
-    try {
-      const api = createCodexMermaidApi(mermaid)
-      api.initialize(SITE_CONFIG)
-      const encoded = '&lt;&gt;&amp;&quot;'
-      // 节点每行 3 字符；边每行 20 字符，用四种前缀长度分别切进四个实体。
-      const prefixes = [18, 14, 10, 5].map((length) => 'm'.repeat(length))
-      const code = [
-        '---', 'config:', '  flowchart:', '    wrappingWidth: 30', '---', 'flowchart LR',
-        `  A["${encoded}"]`,
-        ...prefixes.map((prefix, i) => `  A -->|"${prefix}${encoded}"| B${i}[尾]`),
-      ].join('\n')
-      const { svg } = await api.render('wrapped-entities', code, true)
-      const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
-      expect(doc.querySelector('parsererror, foreignObject')).toBeNull()
-      const node = doc.querySelector('.node text')!
-      const edges = [...doc.querySelectorAll('.edgeLabel text')].filter((text) => text.textContent)
-      expect(node.textContent).toBe('<>&"')
-      expect(edges.map((text) => text.textContent)).toEqual(prefixes.map((prefix) => prefix + '<>&"'))
-      for (const label of [node, ...edges]) expect(label.querySelectorAll('.text-outer-tspan').length).toBeGreaterThan(1)
-    } finally {
-      measure.mockRestore()
-    }
+    const api = createCodexMermaidApi()
+    api.initialize(SITE_CONFIG)
+    const encoded = '&lt;&gt;&amp;&quot;'
+    // Pele 保持西文长词完整，使用中文断行机会覆盖实际折行。
+    const prefixes = [18, 14, 10, 5].map((length) => '中'.repeat(length))
+    const code = [
+      '---', 'config:', '  flowchart:', '    wrappingWidth: 30', '---', 'flowchart LR',
+      `  A["甲乙丙${encoded}"]`,
+      ...prefixes.map((prefix, i) => `  A -->|"${prefix}${encoded}"| B${i}[尾]`),
+    ].join('\n')
+    const { svg } = await api.render('wrapped-entities', code, true)
+    const doc = new DOMParser().parseFromString(svg, 'image/svg+xml')
+    expect(doc.querySelector('parsererror, foreignObject')).toBeNull()
+    const node = doc.querySelector('.node text')!
+    const edges = [...doc.querySelectorAll('.edgeLabel text')].filter((text) => text.textContent)
+    expect(node.textContent).toBe('甲乙丙<>&"')
+    expect(edges.map((text) => text.textContent)).toEqual(prefixes.map((prefix) => prefix + '<>&"'))
+    expect(node.querySelectorAll('tspan').length).toBeGreaterThan(1)
+    expect(edges.every(edge => edge.querySelectorAll('tspan').length > 1)).toBe(true)
   })
 
   it('只解一层实体，以文本呈现类标签字符串，并保留换行与强调', async () => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     const literal = '&lt;i&gt;x&lt;/i&gt; &amp;lt;'
     const code = [
@@ -125,13 +84,14 @@ describe('真实 mermaid：流程图的纯 SVG 标签', () => {
     expect(doc.querySelector('parsererror, foreignObject, i')).toBeNull()
     expect(doc.querySelector('.node text')?.textContent).toBe('<i>x</i> &lt;')
     expect(doc.querySelector('.edgeLabel text')?.textContent).toBe('<i>x</i> &lt;')
-    expect([...doc.querySelectorAll('.node .text-outer-tspan')].slice(1).map((line) => line.textContent))
-      .toEqual(['n <= 5 重点', '下一行'])
-    expect(doc.querySelector('.node tspan[font-weight="bold"]')?.textContent?.trim()).toBe('重点')
+    const spans = [...doc.querySelectorAll('.node[data-id="B"] text > tspan')]
+    expect(spans.map(span => span.textContent)).toEqual(['n <= 5 ', '重点', '下一行'])
+    expect(Number(spans[2].getAttribute('y'))).toBeGreaterThan(Number(spans[0].getAttribute('y')))
+    expect(doc.querySelector('.node tspan[font-weight]')?.textContent?.trim()).toBe('重点')
   })
 })
 
-/** 微任务 flush：真实 mermaid 渲染链多级 await，轮询直至谓词成立 */
+/** 微任务 flush：真实 Pele 渲染链多级 await，轮询直至谓词成立 */
 async function flushUntil(predicate: () => boolean, rounds = 200): Promise<void> {
   for (let i = 0; i < rounds && !predicate(); i++) {
     await new Promise((resolve) => setTimeout(resolve, 0))
@@ -139,13 +99,11 @@ async function flushUntil(predicate: () => boolean, rounds = 200): Promise<void>
   expect(predicate(), 'flushUntil 谓词未在限定轮数内成立').toBe(true)
 }
 
-describe('真实 mermaid：并发配置隔离（P1——串行队列保护配置与渲染）', () => {
+describe('真实 Pele：并发配置隔离（P1——逐图配置）', () => {
   it('并发多图型（sequence→flowchart→pie）：中间流程图保留 Codex 圆角/边框配置', async () => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
-    // 用户复现形态：三图并发 render（不 await 前一张），断言中间的
-    // flowchart 产物仍带 Codex themeCSS（rx:16px 圆角矩形）——修复前
-    // 后图 initialize 会覆盖前图尚未消费的全局配置
+    // 并发请求不应覆盖中间流程图的圆角。
     const [seq, flow, pie] = await Promise.all([
       api.render('concave-seq', CODE_SEQUENCE, false),
       api.render('concave-flow', CODE_FLOWCHART, false),
@@ -153,11 +111,11 @@ describe('真实 mermaid：并发配置隔离（P1——串行队列保护配置
     ])
     expect(seq.svg).toContain('<svg')
     expect(pie.svg).toContain('<svg')
-    expect(flow.svg, '中间流程图丢失 Codex 圆角配置（themeCSS rx:16px）').toContain('rx:16px')
+    expect(flow.svg, '中间流程图丢失 Codex 圆角配置（themeCSS rx:16px）').toMatch(/rx:\s*16px/)
   })
 
   it('并发同图型异明暗（pie dark/dark/light）：第二张暗色图背景不被明色图串扰', async () => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     // 用户复现形态：顺序 dark/dark/light 并发，修复前第二张 dark 输出
     // 白背景 #ffffff（应为 #181818）
@@ -172,7 +130,7 @@ describe('真实 mermaid：并发配置隔离（P1——串行队列保护配置
   })
 
   it('串行队列不牺牲正确性：同一段落内顺序 render 的配置逐图独立', async () => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     const dark = await api.render('seq-flow-dark', CODE_FLOWCHART, true)
     const light = await api.render('seq-flow-light', CODE_FLOWCHART, false)
@@ -181,9 +139,9 @@ describe('真实 mermaid：并发配置隔离（P1——串行队列保护配置
   })
 })
 
-describe('真实 mermaid：语法错误不遗留临时根（P2——结果只进本容器）', () => {
+describe('真实 Pele：语法错误不遗留临时根（P2——结果只进本容器）', () => {
   it('坏源码 render reject 且 body 无 d<id> 临时根残留', async () => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     // 用户复现源码：flowchart 语句未闭合（A--> 后无目标节点）
     const badCode = 'flowchart TD\n A-->'
@@ -192,7 +150,7 @@ describe('真实 mermaid：语法错误不遗留临时根（P2——结果只进
   })
 
   it('多次失败渲染（mount+refresh 形态）后 body 仍无残留', async () => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     const badCode = 'flowchart TD\n A-->'
     for (let i = 0; i < 3; i++) {
@@ -202,7 +160,7 @@ describe('真实 mermaid：语法错误不遗留临时根（P2——结果只进
   })
 
   it('失败后成功渲染不受影响（错误路径不污染后续管线）', async () => {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     await expect(api.render('bad-then-ok-1', 'flowchart TD\n A-->', false)).rejects.toThrow()
     const { svg } = await api.render('bad-then-ok-2', CODE_PIE, true)
@@ -211,9 +169,9 @@ describe('真实 mermaid：语法错误不遗留临时根（P2——结果只进
   })
 })
 
-describe('真实 mermaid × 渲染提供者端到端（mount / 主题重绘 / exportSvg）', () => {
+describe('真实 Pele × 渲染提供者端到端（mount / 主题重绘 / exportSvg）', () => {
   function makeRenderer() {
-    const api = createCodexMermaidApi(mermaid)
+    const api = createCodexMermaidApi()
     api.initialize(SITE_CONFIG)
     return createCodexRenderer({
       loadApi: async () => api,
@@ -239,11 +197,11 @@ describe('真实 mermaid × 渲染提供者端到端（mount / 主题重绘 / ex
     )
     expect(seqEl.querySelector('svg')).not.toBeNull()
     expect(pieEl.querySelector('svg')).not.toBeNull()
-    expect(flowEl.innerHTML, '中间流程图丢失 Codex 圆角配置').toContain('rx:16px')
+    expect(flowEl.innerHTML, '中间流程图丢失 Codex 圆角配置').toMatch(/rx:\s*16px/)
     expect(leftoverTempRoots()).toEqual([])
   })
 
-  it('主题重绘（onThemeChange）走同一队列：并发重渲染暗色背景逐图正确', async () => {
+  it('主题重绘（onThemeChange）独立传参：并发重渲染暗色背景逐图正确', async () => {
     const renderer = makeRenderer()
     const containers = mountAll(renderer, [CODE_PIE, CODE_PIE, CODE_FLOWCHART])
     await flushUntil(() => containers.every((el) => el.getAttribute('data-vscx-state') === 'rendered'))
@@ -261,7 +219,7 @@ describe('真实 mermaid × 渲染提供者端到端（mount / 主题重绘 / ex
     await flushUntil(() => flowEl.getAttribute('data-vscx-state') === 'rendered')
     const svg = await exported
     expect(svg).toContain('background-color:#ffffff')
-    expect(flowEl.innerHTML).toContain('rx:16px')
+    expect(flowEl.innerHTML).toMatch(/rx:\s*16px/)
     expect(leftoverTempRoots()).toEqual([])
   })
 })

@@ -1,11 +1,11 @@
 // Mermaid 独立产物加载器（票 #3）：dist/mermaid.js（esm+splitting 独立
 // 产物，见 build.mjs）经 sdk.resourceUri 取本页地址后 <script type=
-// "module"> 按需注入——mermaid 运行时（约 2.7MB）不进页面 IIFE 主产物，
+// "module"> 按需注入——Pele 运行时不进页面 IIFE 主产物，
 // 每次编辑器页面装载不付解析成本（对齐内核 mermaidRender.ensureMermaidApi
 // 的懒加载决策，机制见 ADR-0003）。
 //
 // 全局名 __vsidianCodexMermaid 是本组件私有通道：不占用内置管线的
-// globalThis.mermaid——组件被停用/回落内置时两套 mermaid 实例互不污染。
+// globalThis.mermaid——组件被停用/回落内置时两套渲染入口互不污染。
 // 单例与失败终态口径对齐内核：装载承诺共享（一次注入）、script onerror
 // 或装载后全局缺失进入终态不再重试（资源 URI 固定，重注入只会堆积失败
 // script；调用方降级为错误态展示源码）。

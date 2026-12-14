@@ -5,9 +5,9 @@
 //                     接入：编辑器页入口 + Codex 主题元数据登记
 //                     （bridge#2 粘贴规则 ctx.paste.registerRules 随该票扩展）
 // - dist/mermaid.js   Mermaid 运行时独立 esm 产物（chrome114 + splitting：
-//                     dist/mermaid-chunks/ 动态分块，图类型与 ELK 引擎按需
+//                     dist/mermaid-chunks/ 动态分块，Pele 图型、图标和公式按需
 //                     加载）——页面经 resourceUri + <script type="module">
-//                     懒装载，不进 editor.js 主产物（约 2.7MB 的启动成本）
+//                     懒装载，不进 editor.js 主产物
 // 每个产物构建完成即静态扫描（CM6 运行时标记 / vsidian 内部路径 /
 // 裸 require）——构建通过即双防线通过。逻辑在 tools/buildLib.mjs。
 import { buildAddon } from './tools/buildLib.mjs'

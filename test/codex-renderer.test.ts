@@ -60,6 +60,22 @@ describe('createCodexRenderer：mount / refresh / release', () => {
     expect(api.render).toHaveBeenCalledTimes(2)
   })
 
+  it('异步资源晚到时不覆盖已经完成的暗色重绘', async () => {
+    let finish!: (value: { svg: string }) => void
+    const api = fakeApi()
+    api.render.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+    const renderer = createCodexRenderer({ loadApi: async () => api, getEnv: () => makeEnv(false) })
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    renderer.mount(container, 'graph LR; A --> B', { language: 'mermaid', mode: 'live' })
+    await flush()
+    renderer.onThemeChange(makeEnv(true))
+    await flush()
+    finish({ svg: '<svg data-dark="0"></svg>' })
+    await flush()
+    expect(container.querySelector('svg')?.getAttribute('data-dark')).toBe('1')
+  })
+
   it('release 后容器退出跟踪：明暗切换不再重渲染它', async () => {
     const api = fakeApi()
     let dark = false

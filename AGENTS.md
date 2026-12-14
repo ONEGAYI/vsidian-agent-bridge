@@ -3,7 +3,7 @@
 [Vsidian](https://github.com/ONEGAYI/vsidian) 附加组件：把 AI 助手的富文本带进 Vsidian。仓库名与扩展显示名已改，安装 ID 始终为 `ONEGAYI.vsidian-codex-bridge`：
 
 1. **粘贴还原**：通过宿主侧 `enableCtx.paste.registerRules` 还原 Codex 链接及反重力等来源的 KaTeX 行内、块级公式。三类规则分批登记，旧宿主拒绝块公式时仍保留支持的行内公式和链接。
-2. **Mermaid Codex 主题**：以渲染提供者身份重新提供 Codex 预设（亮暗色板、ELK 布局、六类图型），宿主侧 `enableCtx.themes.register` 登记元数据 + 页面侧 `sdk.renderers.register` 执行渲染。
+2. **Mermaid Codex 主题**：以渲染提供者身份重新提供 Codex 预设（亮暗色板、Pele 布局、七类图型），宿主侧 `enableCtx.themes.register` 登记元数据 + 页面侧 `sdk.renderers.register` 执行渲染。
 
 > 状态：**实施期**。上游 API 已落地并发行——粘贴转换（[vsidian#530](https://github.com/ONEGAYI/vsidian/issues/530)）与主题注册（[vsidian#533](https://github.com/ONEGAYI/vsidian/issues/533) / T07）已完成，2026-10-16 batch-2 PR #564 合入 vsidian main@`301d2c16` 后，上游随本体 1.1.0 发行附加组件 API 1.1.0（vendor 类型快照经首次显式 re-vendor 锚定发行提交 `80dfc285`，candidate 面全量转正、无破坏性变更；T01–T07 仍待用户整体验收）。实施顺序：**#1（脚手架）→ #2（粘贴还原）→ #3（Mermaid Codex 主题）→ #4（发布与分发）**——四票均已实施（#2 见 docs/adr/0002，#3 见 docs/adr/0003，#4 见 docs/adr/0004：VSIX 打包链与内容红线、CI 工作流、真宿主安装验证、安装升级文档），多项 `pending-decision` 按推荐先行待追认；#4 渠道决策已于 2026-10-16 经用户决策升级为**双通道自动发布**（GitHub Release + Marketplace 双开关，publish.yml 推 `v*` 标签触发，见 docs/adr/0004 决策一变更）。#3 被 [vsidian#535](https://github.com/ONEGAYI/vsidian/issues/535)（T08 内核 Codex 退役）反向等待（其前置的可安装 VSIX 与真宿主安装验证已随 #4 交付）。
 
@@ -44,12 +44,13 @@ vsidian-agent-bridge/
 │   ├── vsidian-addon-sdk.d.ts # 虚拟模块 vsidian-addon-sdk 的 ambient 类型声明
 │   └── codex/                 # Mermaid Codex 主题实现（票 #3，架构见 docs/adr/0003）
 │       ├── meta.ts            # 元数据单一事实源（ADDON_ID / rendererId / 主题声明）
-│       ├── theme.ts           # Codex 预设：六类图型保留迁移值，流程图演进 ELK 排布、圆角连线与边标签遮罩
-│       ├── runtime.ts         # Mermaid 运行时包装（配置串行、源码透传、SVG ID 隔离与流程图标签修复）
+│       ├── theme.ts           # Codex 预设：七类图型的色板、圆角连线与间距
+│       ├── runtime.ts         # 逐图传入 Codex 预设与明暗环境
+│       ├── pele/              # 本体渲染适配镜像（图型、配置、主题、媒体）
 │       ├── loader.ts          # 独立产物装载器（resourceUri + module script 单例）
 │       ├── renderer.ts        # 渲染提供者（mount/refresh/release/exportSvg + 明暗联动）
 │       ├── host-enable.ts     # 宿主页面入口与主题候选登记
-│       └── mermaid-entry.ts   # 独立 esm 产物入口（import mermaid + ELK + 挂全局）
+│       └── mermaid-entry.ts   # 独立 esm 产物入口（挂载私有渲染接口）
 ├── test/
 │   ├── scaffold.test.ts       # 脚手架结构契约（manifest / vendor 纪律 / 目录 / 导入纪律 / 产物形态）
 │   ├── paste-rules.test.ts    # Codex 粘贴还原契约（票 #2：纯数据 / 识别面 / 产出形态 / 预算 / 注册行为）
@@ -61,6 +62,7 @@ vsidian-agent-bridge/
 │   ├── fixtures/
 │   │   └── addon-sdk-shim.mjs # vsidian-addon-sdk 测试侧 shim（vitest alias 指向）
 │   ├── browser/
+│   │   ├── peleCompatibility.mjs # 与本体共用的媒体、样式与配置绘制探针
 │   │   └── smoke-mermaid.mjs  # Chromium 验证七类图型及多实例时序图的箭头绘制
 │   └── host/                  # 宿主层静默验证基建（票 #4 常驻，与单元/浏览器层并列；机制见 docs/adr/0004）
 │       ├── hiddenDesktop.ps1  # 静默通道：独立窗口站+桌面（上游 vsidian@301d2c16 原样复制 + 来源头注）
