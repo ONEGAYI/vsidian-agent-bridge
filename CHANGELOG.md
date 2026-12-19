@@ -4,6 +4,10 @@
 
 ## Unreleased - 开发中
 
+### 改进
+
+- 在 VS Code 扩展列表中使用星芒拱桥图标，方便辨认 Agent Bridge。
+
 ## [0.4.0] - 2026-12-14
 
 Codex 主题的 Mermaid 渲染器切换为按图型加载的 Pele，脚本体积大幅缩减；流程图新增内嵌图片、Font Awesome 4 图标与公式支持，并保留 Codex 亮暗配色与圆角折线。无需修改已有笔记。

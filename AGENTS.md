@@ -32,6 +32,7 @@ vsidian-agent-bridge/
 ├── .github/workflows/ci.yml   # CI：npm ci → compile → test → vendor:check → VSIX 打包上传（票 #4）
 ├── .github/workflows/publish.yml # 发布：推 v* 标签创建 Release 附 VSIX + Marketplace 双开关自动发布
 ├── docs/adr/                  # 架构决策记录（0001 脚手架 / 0002 粘贴还原 / 0003 Mermaid 主题 / 0004 发布与分发）
+├── media/                     # 组件图标：icon.svg 母版、icon.png 高清图与 icon-256.png 发布图
 ├── scripts/
 │   ├── vendorSdkTypes.mjs     # SDK 类型快照生成/校验（锚定 vsidian@80dfc285，API 1.1.0 发行；npm run vendor:sdk / vendor:check）
 │   ├── release.mjs            # VSIX 打包 + 内容/体积红线 + manifest 冒烟 + GitHub Release 发布（package / release 子命令，前置五闸见 docs/adr/0004）
