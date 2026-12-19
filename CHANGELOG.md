@@ -4,9 +4,13 @@
 
 ## Unreleased - 开发中
 
+## [0.4.1] - 2026-12-19
+
+Vsidian Agent Bridge 换上了蓝紫折带图标，功能和设置保持不变。
+
 ### 改进
 
-- 在 VS Code 扩展列表中使用星芒拱桥图标，方便辨认 Agent Bridge。
+- 在 VS Code 扩展列表和 Marketplace 中，可通过星芒拱桥图标辨认 Agent Bridge。（[#16](https://github.com/ONEGAYI/vsidian-agent-bridge/pull/16)）
 
 ## [0.4.0] - 2026-12-14
 
@@ -134,6 +138,7 @@ Vsidian Codex Bridge 更名为 Vsidian Agent Bridge。新版可在粘贴时还�
 - Marketplace 图标未设置：本仓暂无图标资产，Marketplace 页面使用默认占位（决策见 ADR-0004）。
 
 <!-- 变更链接
+0.4.1: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.4.0...v0.4.1
 0.4.0: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.3.2...v0.4.0
 0.3.2: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.3.1...v0.3.2
 0.3.1: https://github.com/ONEGAYI/vsidian-agent-bridge/compare/v0.3.0...v0.3.1
