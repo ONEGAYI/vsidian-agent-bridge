@@ -37,6 +37,7 @@ const BASE_ENTRIES = [
   { size: 3000, name: 'extension.vsixmanifest' },
   { size: 1085, name: 'extension/LICENSE.txt' },
   { size: 1485, name: 'extension/package.json' },
+  { size: 14000, name: 'extension/media/icon-256.png' },
   { size: 6000, name: 'extension/readme.md' },
   // vsce 自动打入（存在 CHANGELOG.md 时），扩展详情页 Changelog 标签页的
   // 数据源——发布链路升级后随包（上游 vsidian 同款）
@@ -88,6 +89,14 @@ describe('zip 条目解析（unzip 与 PowerShell 双通道）', () => {
 })
 
 describe('inspectVsixEntries（内容清单与体积红线）', () => {
+  it('扩展清单使用发布图标，不打包设计母版和高清副本', () => {
+    const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'))
+    expect(pkg.icon).toBe('media/icon-256.png')
+    for (const name of ['extension/media/icon.svg', 'extension/media/icon.png']) {
+      expect(inspectVsixEntries([...BASE_ENTRIES, { size: 100, name }]).ok).toBe(false)
+    }
+  })
+
   it('基线清单通过：必需产物齐全、分块在场、无禁止文件、体积在阈值内', () => {
     const result = inspectVsixEntries(BASE_ENTRIES)
     expect(result.errors).toEqual([])
@@ -103,6 +112,7 @@ describe('inspectVsixEntries（内容清单与体积红线）', () => {
       // mermaid esm 入口：分块懒加载的装载锚（resourceUri 目标）
       'extension/dist/mermaid.js',
       'extension/package.json',
+      'extension/media/icon-256.png',
       'extension/readme.md',
       'extension/changelog.md',
     ]) {

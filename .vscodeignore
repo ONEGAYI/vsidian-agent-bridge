@@ -8,6 +8,8 @@
 .zcode/**
 scripts/**
 tools/**
+media/**
+!media/icon-256.png
 node_modules/**
 src/**
 test/**
